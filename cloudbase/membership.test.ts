@@ -3,7 +3,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-const env = 'hclab-equipments-d0ehkkk05991a35';
+const { envId: env } = JSON.parse(readFileSync('cloudbaserc.json', 'utf8'));
 const owner = '10000000-0000-0000-0000-000000000001';
 const admin = '10000000-0000-0000-0000-000000000002';
 const member = '10000000-0000-0000-0000-000000000003';
@@ -110,6 +110,12 @@ beforeAll(async () => {
   await db.exec(readFileSync('cloudbase/migrations/20260915000000_all_day_equipment.sql', 'utf8'));
   await db.exec(readFileSync('cloudbase/migrations/20260915000001_slot_booker_names.sql', 'utf8'));
   await db.exec(readFileSync('cloudbase/migrations/20260915000002_multi_day_bookings.sql', 'utf8'));
+  await db.exec(
+    readFileSync('cloudbase/migrations/20260915000003_equipment_return_photos.sql', 'utf8'),
+  );
+  await db.exec(
+    readFileSync('cloudbase/migrations/20261208000000_registration_project.sql', 'utf8'),
+  );
   await db.query("update public.profiles set role='super_admin' where id=$1", [owner]);
 }, 20000);
 afterAll(async () => {
@@ -540,4 +546,39 @@ it('已审核成员可看到时段预约人姓名，但没有他人完整预约�
     await identity(sub, role);
     expect((await rpc('public.get_snapshot')).busy).toEqual([]);
   }
+});
+
+it('注册查重、身份确认和重试仅匹配部署环境的原生账号', async () => {
+  const previousProject = 'hclab-equipments-d0ehkkk05991a35';
+  const email = 'project-binding@example.invalid';
+  const { token } = await proof(email);
+  const username = 'hclab_' + createHash('sha256').update(email).digest('hex').slice(0, 40);
+  const input = {
+    email,
+    token,
+    username,
+    name: '测试成员',
+    student_id: 'BINDING',
+    project: '测试',
+  };
+  const addNative = (project: string, uid: string, name: string) =>
+    db.query('insert into auth.users(project,sub,username,email) values($1,$2,$3,$4)', [
+      project,
+      uid,
+      name,
+      email,
+    ]);
+
+  const conflictingId = randomUUID();
+  await addNative(env, conflictingId, 'existing-native-user');
+  await expect(rpc('private.claim_registration', [input])).rejects.toThrow(/已注册或已绑定/);
+  await db.query('update auth.users set project=$1 where sub=$2', [previousProject, conflictingId]);
+  const claim = await rpc('private.claim_registration', [input]);
+  await addNative(previousProject, claim.uid, username);
+  await expect(rpc('private.finish_registration', [token])).rejects.toThrow(/原生账号/);
+  await addNative(env, claim.uid, username);
+  expect(await rpc('private.finish_registration', [token])).toMatchObject({ completed: true });
+  expect(await rpc('private.claim_registration', [input])).toMatchObject({ completed: true });
+  await db.query('delete from auth.users where project=$1 and sub=$2', [env, claim.uid]);
+  await expect(rpc('private.claim_registration', [input])).rejects.toThrow(/状态不一致/);
 });

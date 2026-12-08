@@ -35,7 +35,7 @@ npm run preview
 
 ## 正式部署
 
-当前环境配置和维护见 [CloudBase 接入说明](docs/CLOUDBASE.md)。生产模式没有默认管理员密码，也没有演示切换入口。原 [Supabase 部署说明](docs/DEPLOYMENT.md) 保留为备选方案。
+目标环境是上海的 `hclab-equipment-d0fsjxxv71bde148`。注册使用 CloudBase V2 云函数，需在云端绑定该环境的服务端 API Key。详见 [CloudBase 接入说明](docs/CLOUDBASE.md)。生产模式没有默认管理员密码，也没有演示切换入口。原 [Supabase 部署说明](docs/DEPLOYMENT.md) 保留为备选方案。
 
 网站及源码仓库公开：[GitHub 仓库](https://github.com/HCLab-gz/HCLab-Equipment-Management) · [提交 issue](https://github.com/HCLab-gz/HCLab-Equipment-Management/issues)。本地可使用 `npm run dev` 继续评审。
 

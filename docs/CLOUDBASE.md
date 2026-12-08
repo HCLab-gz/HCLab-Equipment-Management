@@ -8,28 +8,32 @@
 
 ```dotenv
 VITE_DATA_MODE=cloudbase
-VITE_CLOUDBASE_ENV_ID=hclab-equipments-d0ehkkk05991a35
+VITE_CLOUDBASE_ENV_ID=hclab-equipment-d0fsjxxv71bde148
 VITE_CLOUDBASE_REGION=ap-shanghai
 VITE_CLOUDBASE_PUBLISHABLE_KEY=控制台提供的PublishableKey
 ```
 
 然后运行 `npm ci`、`npm run dev`。前端只能使用 Publishable Key；不能放入腾讯云 SecretId / SecretKey、数据库密码或服务管理员 Key。构建脚本校验公开 Key 的角色、环境与地域。
 
-CloudBase 控制台 HTTP 网关 → 跨域设置中允许 `http://127.0.0.1:5173` 和需要使用的其他前端来源。GitHub Pages 使用来源 `https://hclab-gz.github.io`（不带仓库路径）；该来源的预检及匿名设备读取已验证通过。增加来源不会自动发布网站。
+CloudBase 控制台 HTTP 网关 → 跨域设置中允许 `http://127.0.0.1:5173` 和需要使用的其他前端来源。GitHub Pages 使用来源 `https://hclab-gz.github.io`（不带仓库路径）。切换环境后，从这个来源检查跨域预检与匿名设备读取。
 
 ## 数据库和注册云函数
 
-数据库维护使用 `cloudbase/migrations/` 内的增量迁移，注册由已部署的 `hclab-register` 处理。**不要把 Supabase 迁移复制到此环境执行**；两者原生身份结构不同。
+数据库维护使用 `cloudbase/migrations/` 内的增量迁移，注册由 `hclab-register` 云函数处理。**不要把 Supabase 迁移复制到此环境执行**；两者原生身份结构不同。
 
-维护时使用官方 CloudBase CLI 3.8.1 或兼容版本，先 `tcb login` 完成本机授权；部署设置在 `cloudbaserc.json`。在项目根目录运行：
+本环境使用 CloudBase CLI 3.10.0 部署 V2 云函数。先运行 `tcb login` 授权，再从项目根目录执行首次部署。
 
 ```bash
 tcb db pg migration up --dry-run --json
 tcb db pg migration up --json
-tcb fn deploy hclab-register --force --json
+tcb fn deploy hclab-register --json
 ```
 
-已经应用的迁移保持不变，后续变更新增迁移文件。云函数使用 CloudBase 注入的短期凭据调用官方用户管理和数据库接口，不需要把长期管理员密钥配置进项目。
+后续只更新函数代码时，运行 `tcb fn code update hclab-register --json`，保留函数运行配置。
+
+迁移 `20261208000000_registration_project.sql` 将注册查重、重试和身份确认限定在新环境 `hclab-equipment-d0fsjxxv71bde148`。请先在该环境按文件名顺序完成迁移，再部署注册云函数。如需恢复旧环境的记录，分别还原业务数据库、原生认证账号和图片存储。
+
+新环境的注册函数使用 V2、Node.js 24 和 1 GB 内存。在函数配置的“环境变量 → API Key 设置”中选用本环境专用于注册函数的服务端 API Key，平台将其注入 `CLOUDBASE_APIKEY`。函数核对平台提供的 `TCB_ENV` 与部署配置，在内存中通过官方 `@cloudbase/toolbox` 换取本环境短期凭据，再调用用户创建和注册数据库函数。此密钥具有本环境服务端管理员权限，只配置在云端函数中。[云函数 V2 文档](https://docs.cloudbase.net/cloud-function/v2) · [环境级密钥交换说明](https://docs.cloudbase.net/en/solutions/cloudbase-platform-edition/enterprise-integration)
 
 未登录的新成员需要调用注册函数。CloudBase 的“云函数安全规则”独立于 HTTP 网关跨域及 OPA 设置。本项目只为 `hclab-register` 添加 `invoke: true`，其他函数继续保留原规则。可使用维护脚本先检查，再应用：
 
@@ -74,11 +78,11 @@ returning id, name, role, membership_status;
 
 登录页的“忘记密码”进入 `#/reset-password`。使用 CloudBase 原生 `getVerification({ email, usage: 'recovery', target: 'USER' })` 请求验证码，`verify` 核验后取得短期凭证，再通过 `resetPassword` 设置新密码。验证码、验证凭证与新密码不写入业务数据库、URL 或浏览器持久存储；重置完成后退出当前会话，用户重新登录。角色、准入审核状态及预约记录不受影响。
 
-2026-09-15 已开启 `email` 身份源及腾讯云默认邮件代发，保留原用户名登录。维护接口为 `ModifyProvider`（API 版本 `2018-06-08`），本次变更参数如下：
+在目标环境保留用户名登录，启用 `email` 身份源及腾讯云默认邮件代发。维护接口为 `ModifyProvider`（API 版本 `2018-06-08`），以下示例使用默认代发。
 
 ```json
 {
-  "EnvId": "hclab-equipments-d0ehkkk05991a35",
+  "EnvId": "hclab-equipment-d0fsjxxv71bde148",
   "Id": "email",
   "On": "TRUE",
   "EmailConfig": { "On": "TRUE" }
@@ -87,9 +91,9 @@ returning id, name, role, membership_status;
 
 `EmailConfig.On = TRUE` 表示平台默认代发，详见[腾讯云官方配置说明](https://cloud.tencent.com/document/api/876/34822#EmailProviderConfig)。以后若使用自己的发信邮箱，应在控制台配置 SMTP，授权码只能保存在云端。不要覆盖已有的自定义 SMTP 配置，也不要为了找回密码开启自动注册或自动账号合并。
 
-页面提供 60 秒重发间隔；验证码有效期、频率限制和核验由云端决定。不存在的账号不触发注册，验证码无效或过期不会修改密码。现有原生账号邮箱与平台资料已核对一致。演示模式不模拟发信，Supabase 备选适配器尚未接入此入口。
+页面提供 60 秒重发间隔；验证码有效期、频率限制和核验由云端决定。不存在的账号不触发注册，验证码无效或过期不会修改密码。找回密码使用认证账号绑定的邮箱。演示模式不模拟发信，Supabase 备选适配器尚未接入此入口。
 
-发信接口成功只表示请求已被接受，并不证明邮件已到达收件箱。若收不到，先检查垃圾邮件及学校邮箱隔离区；仍未送达时，在腾讯云控制台排查邮件通道或联系其支持提供投递记录，不应跳过验证码直接重置密码。当前测试请求返回成功、有效期为 600 秒，收件人已确认收到验证码。真实账号的密码未在验收中修改，实际改密由账号本人操作。
+发信接口成功只表示请求已被接受，并不证明邮件已到达收件箱。若收不到，先检查垃圾邮件及学校邮箱隔离区；仍未送达时，在腾讯云控制台排查邮件通道或联系其支持提供投递记录，不应跳过验证码直接重置密码。在 2026-09-15 的原环境验收中，收件人确认收到验证码，有效期为 600 秒。切换环境后，应使用目标环境中的已注册账号重新验证投递。
 
 ## 数据与权限
 
@@ -105,7 +109,7 @@ returning id, name, role, membership_status;
 
 ## GitHub 配置与发布状态
 
-2026-09-14 经课题组确认公开。仓库已配置 `VITE_DATA_MODE=cloudbase`、上海环境 ID、地域和 Publishable Key 四项 Actions Variables。前端只使用公开 Key，不含管理员凭据。
+发布前，在 GitHub Actions Variables 中核对 `VITE_DATA_MODE=cloudbase`、`VITE_CLOUDBASE_ENV_ID`、`VITE_CLOUDBASE_REGION` 和目标环境签发的 `VITE_CLOUDBASE_PUBLISHABLE_KEY`。
 
 推送 main 仍只测试和构建，`publish` 默认 false。发布更新时手动运行工作流并勾选 publish；没有部署成功的提交不会自动替换线上版本。
 
