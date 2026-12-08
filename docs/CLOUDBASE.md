@@ -44,6 +44,10 @@ node scripts/configure-cloudbase-registration.mjs --apply
 
 若 `tcb` 未在 PATH 中，通过环境变量 `HCLAB_TCB_CLI` 指定 CLI 可执行文件。脚本调用官方 `DescribeSecurityRule` / `ModifySecurityRule`（ResourceType 为 `FUNCTION`），合并现有规则，不替换其他函数的权限。控制台规则可能需要 1–3 分钟生效。函数内部仍强制核验有效、未消费、邮箱匹配的满分考试凭证。
 
+PostgreSQL 环境还需要配置网关的 OPA 用户策略。先用 `tcb policy get -e <环境ID> --json` 读取当前策略。初次配置且策略为空时，应用仓库的 `cloudbase/registration-policy.rego`。已有策略时，保留原文，仅合并文件中的 `allow if` 规则，核对差异后用 `tcb policy set` 保存合并后的完整策略，再回读确认。这条规则允许使用公开 Key 的 `anon` 角色通过 HTTP API 向注册函数的精确路径发送 POST。[CloudBase OPA 鉴权说明](https://docs.cloudbase.net/envconfig/authz-opa/intro)
+
+验收时，从正式网站来源使用本环境 Publishable Key 向 `/v1/functions/hclab-register` 提交空表单 `{}`。函数应返回 HTTP 200 和“请完整填写注册信息”。如返回 HTTP 403 并提示 `Access denied by rego policy`，请核对网关规则中的角色、入口、资源类型、方法与路径。
+
 ## 注册、登录与超级管理员
 
 1. 新成员填写姓名、邮箱、学号/工号、项目、密码，选择申请身份（普通成员或管理员），阅读条例并随机回答 10 题。
