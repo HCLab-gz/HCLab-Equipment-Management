@@ -16,12 +16,16 @@ import { Badge, EquipmentCard, Empty } from '../components/ui';
 export function Dashboard() {
   const { data, user } = useApp(),
     today = dateKey(),
-    pending = data.bookings.filter((b) => b.status === 'pending').length,
-    active = data.bookings.filter((b) => b.status === 'approved' || b.status === 'in_use'),
+    now = Date.now(),
+    active = data.bookings.filter(
+      (b) =>
+        b.status === 'in_use' ||
+        (['approved', 'pending'].includes(b.status) && Date.parse(b.ends_at) > now),
+    ),
+    reserved = active.filter((b) => b.status === 'approved').length,
+    inUse = active.filter((b) => b.status === 'in_use').length,
     available = data.equipment.filter((e) => e.status === 'available').length;
-  const items = data.bookings
-    .filter((b) => ['pending', 'approved', 'in_use'].includes(b.status))
-    .slice(0, 4);
+  const items = active.slice(0, 4);
   return (
     <div className="dashboard">
       <div className="page-heading">
@@ -91,15 +95,9 @@ export function Dashboard() {
       <section className="stats-grid">
         {[
           [Box, '已录入设备', data.equipment.length, '台', '两间实验室统一管理'],
-          [ShieldCheck, '可预约设备', available, '台', '按开放时间提交申请'],
-          [
-            CalendarClock,
-            isAdministrator(user) ? '待处理申请' : '我的待审批',
-            pending,
-            '项',
-            '批准后方可开始使用',
-          ],
-          [Clock3, '已批准 / 使用中', active.length, '项', '记得按时归还设备'],
+          [ShieldCheck, '可预约设备', available, '台', '查看设备日历选择空闲时段'],
+          [CalendarClock, '已预约', reserved, '项', '请按预约时段开始使用'],
+          [Clock3, '使用中', inUse, '项', '记得按时归还设备'],
         ].map(([Icon, title, value, unit, desc]) => {
           const I = Icon as typeof Box;
           return (
@@ -121,7 +119,8 @@ export function Dashboard() {
         <section className="panel">
           <div className="section-heading">
             <h2>
-              我的预约<span className="subtle-count">{items.length}</span>
+              {isAdministrator(user) ? '全组预约' : '我的预约'}
+              <span className="subtle-count">{items.length}</span>
             </h2>
             <Link to="/records">
               查看全部
@@ -186,7 +185,7 @@ export function Dashboard() {
                   ? '你的平台准入状态正常'
                   : '你的平台准入权限已停用'
                 : '新成员须阅读条例并通过准入考试'}
-              <small>{user ? '按预约批准时段使用设备' : '随机 10 道单选题 · 100 分满分合格'}</small>
+              <small>{user ? '按预约时段使用设备' : '随机 10 道单选题 · 100 分满分合格'}</small>
             </span>
           </div>
         </section>

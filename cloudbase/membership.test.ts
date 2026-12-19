@@ -116,6 +116,10 @@ beforeAll(async () => {
   await db.exec(
     readFileSync('cloudbase/migrations/20261208000000_registration_project.sql', 'utf8'),
   );
+  await db.exec(
+    readFileSync('cloudbase/migrations/20261219000000_auto_confirm_bookings.sql', 'utf8'),
+  );
+  await db.exec(readFileSync('cloudbase/migrations/20261219000001_booking_rules.sql', 'utf8'));
   await db.query("update public.profiles set role='super_admin' where id=$1", [owner]);
 }, 20000);
 afterAll(async () => {
@@ -138,7 +142,7 @@ it('满分申请普通成员和管理员都进入待审核，无自动提权', a
       requested_role: requested,
       status: 'pending',
       score: 100,
-      rules_version: '2026-09-v3',
+      rules_version: '2026-12-v4',
     });
     await identity('anon', 'postgres');
   }
@@ -352,7 +356,7 @@ it('普通成员申请获批后只得到普通成员权限，越权修改角色�
   );
 });
 
-it('全天设备可预约至次日零点，审批和占用检查仍生效', async () => {
+it('全天设备预约至次日零点后可直接续约，不能重复预约', async () => {
   await identity(owner, 'authenticated');
   const saved = await rpc('public.save_equipment_result', [
     {
@@ -385,9 +389,6 @@ it('全天设备可预约至次日零点，审批和占用检查仍生效', asyn
     await expect(rpc('public.create_booking_result', [{ ...input, ends_at }])).rejects.toThrow(
       /已有预约/,
     );
-  await identity(owner, 'authenticated');
-  await rpc('public.booking_action', [booking.id, 'approve', '']);
-  await identity(member, 'authenticated');
   const next = await rpc('public.create_booking_result', [
     {
       ...input,
@@ -396,7 +397,12 @@ it('全天设备可预约至次日零点，审批和占用检查仍生效', asyn
       parent_id: booking.id,
     },
   ]);
-  expect(next.id).toBeTruthy();
+  const snapshot = await rpc('public.get_snapshot');
+  expect(snapshot.bookings.find((b: any) => b.id === next.id)).toMatchObject({
+    parent_id: booking.id,
+    status: 'approved',
+  });
+  expect(snapshot.notices.some((n: any) => n.title === '续约成功')).toBe(true);
   await identity(owner, 'authenticated');
   await rpc('public.save_equipment_result', [{ ...e, close_time: '23:59' }]);
   await expect(
@@ -416,7 +422,7 @@ it('全天设备可预约至次日零点，审批和占用检查仍生效', asyn
   expect(fullDay.id).toBeTruthy();
 });
 
-it('跨天申请保存为一条记录，检查中间占用，支持审批、续约和取消释放', async () => {
+it('跨天预约自动确认，检查中间占用，支持续约和取消释放', async () => {
   await identity(owner, 'authenticated');
   const saved = await rpc('public.save_equipment_result', [
     {
@@ -446,14 +452,18 @@ it('跨天申请保存为一条记录，检查中间占用，支持审批、续�
   const records = snapshot.bookings.filter((b: any) => b.equipment_id === saved.id);
   expect(records).toHaveLength(1);
   expect(+new Date(records[0].ends_at) - +new Date(records[0].starts_at)).toBe(33.5 * 3600000);
-  expect(records[0].status).toBe('pending');
+  expect(records[0]).toMatchObject({ status: 'approved', reviewed_by: null });
+  expect(snapshot.notices.some((n: any) => n.title === '预约成功')).toBe(true);
+  await identity(owner, 'authenticated');
+  expect(
+    (await rpc('public.get_snapshot')).notices.some((n: any) => n.title === '有新的预约申请'),
+  ).toBe(false);
+  await expect(rpc('public.booking_action', [booked.id, 'approve', ''])).rejects.toThrow(/待审批/);
   await expect(
     rpc('public.create_booking_result', [
       { ...input, starts_at: '2100-01-01T10:00+08:00', ends_at: '2100-01-01T10:30+08:00' },
     ]),
   ).rejects.toThrow(/已有预约/);
-  await identity(owner, 'authenticated');
-  await rpc('public.booking_action', [booked.id, 'approve', '']);
   await identity(member, 'authenticated');
   const renewed = await rpc('public.create_booking_result', [
     { ...input, starts_at: input.ends_at, ends_at: '2100-01-03T00:30+08:00', parent_id: booked.id },
@@ -469,7 +479,7 @@ it('跨天申请保存为一条记录，检查中间占用，支持审批、续�
   expect((await rpc('public.create_booking_result', [input])).id).toBeTruthy();
 });
 
-it('跨天服务端检查中间非开放日和夜间关闭，审批时重新验证开放安排', async () => {
+it('跨天预约检查中间非开放日和夜间关闭，历史待审批预约继续占用时段且审批时重新校验', async () => {
   await identity(owner, 'authenticated');
   const spec = {
     name: '跨天日程校验',
@@ -508,9 +518,19 @@ it('跨天服务端检查中间非开放日和夜间关闭，审批时重新验�
   await rpc('public.save_equipment_result', [
     { ...spec, id: saved.id, weekdays: [0, 1, 2, 3, 4, 5, 6] },
   ]);
-  const booked = await rpc('public.create_booking_result', [input]);
+  await identity('anon', 'postgres');
+  const booked = (
+    await db.query<{ id: string }>(
+      `insert into public.bookings(equipment_id,user_id,user_name,starts_at,ends_at,purpose,status)
+       values($1,$2,'原预约人',$3,$4,$5,'pending') returning id`,
+      [saved.id, member, input.starts_at, input.ends_at, input.purpose],
+    )
+  ).rows[0];
+  await identity(owner, 'authenticated');
+  await expect(rpc('public.create_booking_result', [input])).rejects.toThrow(/已有预约/);
   await rpc('public.save_equipment_result', [{ ...spec, id: saved.id }]);
   await expect(rpc('public.booking_action', [booked.id, 'approve', ''])).rejects.toThrow(/开放日/);
+  await rpc('public.booking_action', [booked.id, 'reject', '设备开放日已调整']);
 });
 
 it('已审核成员可看到时段预约人姓名，但没有他人完整预约资料；匿名及未通过审核者不可见', async () => {
@@ -529,7 +549,7 @@ it('已审核成员可看到时段预约人姓名，但没有他人完整预约�
   const busy = snapshot.busy.find(
     (b: any) => b.equipment_id === asset && b.starts_at.startsWith('2099-01-20'),
   );
-  expect(busy).toMatchObject({ user_name: '现有成员', status: 'pending' });
+  expect(busy).toMatchObject({ user_name: '现有成员', status: 'approved' });
   expect(Object.keys(busy).sort()).toEqual([
     'ends_at',
     'equipment_id',
@@ -538,6 +558,17 @@ it('已审核成员可看到时段预约人姓名，但没有他人完整预约�
     'user_name',
   ]);
   expect(snapshot.bookings.some((b: any) => b.id === booked.id)).toBe(false);
+  const overlapping = {
+    equipment_id: asset,
+    starts_at: '2099-01-20T09:30+08:00',
+    ends_at: '2099-01-20T10:30+08:00',
+    purpose: '部分重叠',
+  };
+  await expect(rpc('public.create_booking_result', [overlapping])).rejects.toThrow(/已有预约/);
+  await identity(owner, 'authenticated');
+  await rpc('public.booking_action', [booked.id, 'cancel', '']);
+  await identity(member, 'authenticated');
+  expect((await rpc('public.create_booking_result', [overlapping])).id).toBeTruthy();
   for (const [sub, role] of [
     ['anon', 'anon'],
     [awaiting.uid, 'authenticated'],

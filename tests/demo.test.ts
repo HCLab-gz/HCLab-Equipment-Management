@@ -44,7 +44,7 @@ it.each([80, 90, 100])('演示考试 %i 分时，仅满分发放注册凭证', a
     expect((await api.snapshot()).profiles.find((p) => p.email === email)?.role).toBe('user');
   }
 });
-it('普通用户不能新增设备或批准预约，自己可以提交并取消', async () => {
+it('普通成员预约和续约立即生效，其他成员不能重复预约，取消后释放时段', async () => {
   const api = createDemoService(memory());
   await api.demoLogin!('user');
   await expect(api.saveEquipment({ name: '越权设备' })).rejects.toThrow();
@@ -59,14 +59,34 @@ it('普通用户不能新增设备或批准预约，自己可以提交并取消'
   await api.book(input);
   await expect(api.book(input)).rejects.toThrow('该时间已被预约');
   const b = (await api.snapshot()).bookings.find((x) => x.equipment_id === 'g1')!;
-  expect(b.status).toBe('pending');
+  expect(b.status).toBe('approved');
+  const renewal = {
+    ...input,
+    starts_at: input.ends_at,
+    ends_at: `${d}T11:00:00+08:00`,
+    parent_id: b.id,
+  };
+  await api.book(renewal);
+  const snapshot = await api.snapshot();
+  expect(snapshot.bookings.find((x) => x.parent_id === b.id)?.status).toBe('approved');
+  expect(snapshot.notices.map((n) => n.title)).toEqual(
+    expect.arrayContaining(['预约成功', '续约成功']),
+  );
+  await api.demoLogin!('admin');
+  expect((await api.snapshot()).notices).toEqual([]);
+  await expect(api.book({ ...input, starts_at: `${d}T09:30:00+08:00` })).rejects.toThrow(
+    /已被预约/,
+  );
+  await api.demoLogin!('user');
   await api.bookingAction(b.id, 'cancel');
   expect((await api.snapshot()).bookings.find((x) => x.id === b.id)?.status).toBe('cancelled');
+  await api.demoLogin!('admin');
+  await api.book(input);
 });
-it('管理员批准后不能再次驳回；未到时间不能开始使用', async () => {
+it('自动确认的预约不能再审批，未到时间不能开始使用', async () => {
   const api = createDemoService(memory());
   await api.demoLogin!('admin');
-  await api.bookingAction('demo-booking', 'approve');
+  await expect(api.bookingAction('demo-booking', 'approve')).rejects.toThrow(/待审批/);
   await expect(api.bookingAction('demo-booking', 'reject', '测试')).rejects.toThrow();
   await api.demoLogin!('user');
   await expect(api.bookingAction('demo-booking', 'checkout')).rejects.toThrow();
@@ -126,7 +146,7 @@ it('演示时段向成员提供预约人姓名，匿名不返回占用信息', a
   expect((await api.snapshot()).busy).toEqual([]);
   await api.demoLogin!('user');
   const busy = (await api.snapshot()).busy.find((b) => b.equipment_id === 'franka');
-  expect(busy).toMatchObject({ user_name: '陈同学', status: 'pending' });
+  expect(busy).toMatchObject({ user_name: '陈同学', status: 'approved' });
   expect(busy).not.toHaveProperty('purpose');
   expect(busy).not.toHaveProperty('user_id');
 });

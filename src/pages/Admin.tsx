@@ -139,7 +139,9 @@ export function Admin() {
       <div className="admin-tabs">
         {[
           ['equipment', '设备管理', Box],
-          ['approvals', '预约审批', ClipboardCheck],
+          ...(pending.length || tab === 'approvals'
+            ? [['approvals', '待审批预约', ClipboardCheck]]
+            : []),
           ['users', '成员与准入', Users],
           ...(isSuperAdministrator(user) ? [['registration', '注册审核', ShieldCheck]] : []),
         ].map(([key, label, Icon]) => {
@@ -233,7 +235,7 @@ export function Admin() {
         <section className="panel">
           <div className="section-heading">
             <h2>
-              待审批申请 <span className="subtle-count">{pending.length}</span>
+              待审批预约 <span className="subtle-count">{pending.length}</span>
             </h2>
             <Link to="/records">查看全部记录 →</Link>
           </div>
@@ -280,7 +282,7 @@ export function Admin() {
               ))}
             </div>
           ) : (
-            <Empty title="当前没有待审批申请">新的设备申请会在这里显示。</Empty>
+            <Empty title="当前没有待审批预约">新预约和续约提交成功后自动生效。</Empty>
           )}
         </section>
       )}

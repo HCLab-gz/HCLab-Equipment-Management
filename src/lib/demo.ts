@@ -6,8 +6,9 @@ import { isApproved, isAdministrator, isSuperAdministrator, ROLE_LABELS } from '
 import {
   ACTIVE_STATUSES,
   accessState,
+  cnDate,
+  findBookingConflict,
   nextPenalty,
-  overlaps,
   validateBooking,
   equipmentScheduleError,
 } from './domain';
@@ -359,14 +360,7 @@ export function createDemoService(storage: StorageLike): DataService {
       const error = validateBooking(eq, input.starts_at, input.ends_at);
       if (error) throw new Error(error);
       if (input.purpose.trim().length < 2) throw new Error('请填写使用用途');
-      if (
-        db.bookings.some(
-          (b) =>
-            b.equipment_id === eq.id &&
-            ACTIVE_STATUSES.includes(b.status) &&
-            overlaps(input.starts_at, input.ends_at, b.starts_at, b.ends_at),
-        )
-      )
+      if (findBookingConflict(eq.id, input.starts_at, input.ends_at, db.bookings))
         throw new Error('该时间已被预约');
       if (input.parent_id) {
         const old = db.bookings.find((b) => b.id === input.parent_id);
@@ -377,14 +371,14 @@ export function createDemoService(storage: StorageLike): DataService {
           !['approved', 'in_use'].includes(old.status) ||
           +new Date(old.ends_at) !== +new Date(input.starts_at)
         )
-          throw new Error('续约需紧接本人已批准预约的结束时间');
+          throw new Error('续约需紧接本人有效预约的结束时间');
       }
       db.bookings.unshift({
         ...input,
         id: crypto.randomUUID(),
         user_id: p.id,
         user_name: p.name,
-        status: 'pending',
+        status: 'approved',
         review_note: '',
         return_note: '',
         returned_at: null,
@@ -393,9 +387,9 @@ export function createDemoService(storage: StorageLike): DataService {
       });
       notify(
         db,
-        eq.manager_id,
-        '有新的预约申请',
-        `${p.name} 申请了 ${eq.name}，请前往管理后台审批。`,
+        p.id,
+        input.parent_id ? '续约成功' : '预约成功',
+        `${eq.name} · ${cnDate(input.starts_at)} 至 ${cnDate(input.ends_at)}`,
       );
       save(db);
     },
@@ -438,7 +432,7 @@ export function createDemoService(storage: StorageLike): DataService {
             new Date() < new Date(b.starts_at) ||
             new Date() >= new Date(b.ends_at)
           )
-            throw new Error('仅能在批准时间内且准入、设备状态正常时开始使用');
+            throw new Error('仅能在预约时段内且准入、设备状态正常时开始使用');
           if (
             db.bookings.some(
               (x) =>
@@ -463,7 +457,7 @@ export function createDemoService(storage: StorageLike): DataService {
           );
           if (parent) {
             parent.status = 'renewed';
-            parent.return_note = '已衔接批准的续约，设备由同一使用者继续使用，未作物理归还';
+            parent.return_note = '已衔接续约，设备由同一使用者继续使用，未作物理归还';
           }
           b.status = 'in_use';
         }

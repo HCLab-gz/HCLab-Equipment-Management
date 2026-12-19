@@ -45,7 +45,7 @@ export function RulesReader() {
           <div>
             <span>01</span>
             <p>
-              <strong>先批准，再使用</strong>只在获批时段内使用，续约需另行审批。
+              <strong>先预约，再使用</strong>请按预约时段使用设备，需要延长时请提前续约。
             </p>
           </div>
           <div>

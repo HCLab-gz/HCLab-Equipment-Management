@@ -82,7 +82,7 @@ export function Records() {
           <p>
             {isAdministrator(user)
               ? '查看全组预约及领用、归还记录。'
-              : '查看你的预约进度，登记开始使用与归还，或申请续约。'}
+              : '查看你的预约，登记开始使用与归还，或延长预约时段。'}
           </p>
         </div>
         <Link to="/equipment" className="button secondary">
@@ -100,7 +100,9 @@ export function Records() {
         <div className="record-tabs">
           {[
             '',
-            'pending',
+            ...(status === 'pending' || data.bookings.some((b) => b.status === 'pending')
+              ? ['pending']
+              : []),
             'approved',
             'in_use',
             'returned',
@@ -120,7 +122,7 @@ export function Records() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索设备、用途或申请人"
+              placeholder="搜索设备、用途或预约人"
             />
           </label>
           <label>
@@ -137,10 +139,10 @@ export function Records() {
             <table>
               <thead>
                 <tr>
-                  <th>仪器 / 申请信息</th>
+                  <th>仪器 / 预约信息</th>
                   <th>使用时间</th>
                   <th>状态</th>
-                  <th>审批与归还</th>
+                  <th>备注与归还</th>
                   <th>操作</th>
                 </tr>
               </thead>
@@ -156,7 +158,7 @@ export function Records() {
                         </Link>
                         <small>
                           {e?.room} · {b.user_name}
-                          {b.parent_id ? ' · 续约申请' : ''}
+                          {b.parent_id ? ' · 续约' : ''}
                         </small>
                         <small className="record-purpose">{b.purpose}</small>
                         <span className="record-id">#{b.id.slice(0, 8)}</span>
@@ -211,11 +213,9 @@ export function Records() {
                               minute: '2-digit',
                               hourCycle: 'h23',
                             }).format(new Date(b.ends_at)) < (e?.close_time.slice(0, 5) ?? '') && (
-                              <Link to={`/equipment/${b.equipment_id}?renew=${b.id}`}>
-                                申请续约
-                              </Link>
+                              <Link to={`/equipment/${b.equipment_id}?renew=${b.id}`}>续约</Link>
                             )}
-                          {!own && <span className="muted">申请人操作</span>}
+                          {!own && <span className="muted">预约人操作</span>}
                           {own &&
                             ['returned', 'renewed', 'rejected', 'cancelled'].includes(b.status) && (
                               <span className="muted">已归档</span>
@@ -234,7 +234,7 @@ export function Records() {
           </Empty>
         )}
         <div className="table-foot">
-          共 {filtered.length} 条记录 · 北京时间 · 记录按申请时间倒序排列
+          共 {filtered.length} 条记录 · 北京时间 · 记录按提交时间倒序排列
         </div>
       </section>
       {dialog && (

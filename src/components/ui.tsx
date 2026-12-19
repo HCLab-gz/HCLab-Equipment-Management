@@ -2,14 +2,30 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { X, Bot, Camera, Wrench, ArrowUpRight, MapPin, UserRound } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { Equipment } from '../lib/types';
-import { EQUIPMENT_LABELS, BOOKING_LABELS } from '../lib/domain';
-export function Badge({ status }: { status: string }) {
+import { ACTIVE_STATUSES, EQUIPMENT_LABELS, BOOKING_LABELS } from '../lib/domain';
+import { useApp } from '../lib/store';
+export function Badge({ status, label }: { status: string; label?: string }) {
   return (
     <span className={`badge ${status}`}>
       <i />
-      {EQUIPMENT_LABELS[status] ?? BOOKING_LABELS[status] ?? status}
+      {label ?? EQUIPMENT_LABELS[status] ?? BOOKING_LABELS[status] ?? status}
     </span>
   );
+}
+export function EquipmentBadge({ equipment }: { equipment: Equipment }) {
+  const { data } = useApp();
+  if (equipment.status !== 'available') return <Badge status={equipment.status} />;
+  const now = Date.now();
+  const reservations = data.busy.filter((slot) => slot.equipment_id === equipment.id);
+  // A late return still blocks checkout, even after the booked interval ends.
+  if (reservations.some((slot) => slot.status === 'in_use')) return <Badge status="in_use" />;
+  const occupied = reservations.some(
+    (slot) =>
+      ACTIVE_STATUSES.includes(slot.status) &&
+      Date.parse(slot.starts_at) <= now &&
+      now < Date.parse(slot.ends_at),
+  );
+  return occupied ? <Badge status="in_use" label="当前已占用" /> : <Badge status="available" />;
 }
 export function EquipmentArt({
   equipment,
@@ -54,7 +70,7 @@ export function EquipmentCard({ equipment: e }: { equipment: Equipment }) {
       <Link className="art-link" to={`/equipment/${e.id}`} aria-label={`查看${e.name}`}>
         <EquipmentArt equipment={e} />
         <div className="card-badge">
-          <Badge status={e.status} />
+          <EquipmentBadge equipment={e} />
         </div>
       </Link>
       <div className="equipment-card-body">

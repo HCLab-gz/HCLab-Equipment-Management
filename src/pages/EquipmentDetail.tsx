@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../lib/store';
 import {
+  cnDate,
   dateKey,
   offsetDay,
   slots,
@@ -23,7 +24,7 @@ import {
   accessState,
   timeKey,
 } from '../lib/domain';
-import { Badge, Empty } from '../components/ui';
+import { EquipmentBadge, Empty } from '../components/ui';
 import { EquipmentGallery } from '../components/EquipmentGallery';
 import {
   selectBookingSlot,
@@ -59,6 +60,9 @@ export function EquipmentDetail() {
     };
   }, []);
   useEffect(() => {
+    if (user && id) void refresh().catch(() => {});
+  }, [id, user?.id, refresh]);
+  useEffect(() => {
     if (!e) return;
     const startTime = parent
       ? timeKey(new Date(parent.ends_at))
@@ -90,7 +94,8 @@ export function EquipmentDetail() {
   const { range, awaitingEnd } = selection;
   const startsAt = bookingDateTime(range.startDay, range.startTime),
     endsAt = bookingDateTime(range.endDay, range.endTime),
-    duration = (+new Date(endsAt) - +new Date(startsAt)) / 3600000;
+    duration = (+new Date(endsAt) - +new Date(startsAt)) / 3600000,
+    conflict = duration > 0 ? findBookingConflict(e.id, startsAt, endsAt, data.busy) : undefined;
   function updateRange(patch: Partial<BookingRange>) {
     const next = { ...range, ...patch };
     if (patch.startDay || patch.startTime) {
@@ -116,13 +121,12 @@ export function EquipmentDetail() {
     }
   }
   async function book() {
+    if (busy || conflict) return;
     setError('');
     setBusy(true);
     try {
       if (!range.startDay || !range.startTime || !range.endDay || !range.endTime)
         throw new Error('请选择完整的开始日期、开始时间和结束日期、结束时间');
-      if (findBookingConflict(e!.id, startsAt, endsAt, data.busy))
-        throw new Error('该时间已被预约');
       const timeError = validateBooking(e!, startsAt, endsAt);
       if (timeError) throw new Error(timeError);
       await api.book({
@@ -132,11 +136,18 @@ export function EquipmentDetail() {
         purpose,
         parent_id: parent?.id,
       });
-      await refresh();
-      toast('预约申请已提交，等待管理员审批');
+      const success = parent ? '续约成功' : '预约成功';
+      try {
+        await refresh();
+        toast(success);
+      } catch {
+        toast(`${success}，记录暂未刷新，请稍后重新查看。`);
+      }
       navigate('/records');
-    } catch (e) {
-      setError((e as Error).message);
+    } catch (reason) {
+      const message = (reason as Error).message;
+      setError(message);
+      if (message === '该时间已被预约') await refresh().catch(() => {});
     } finally {
       setBusy(false);
     }
@@ -159,7 +170,7 @@ export function EquipmentDetail() {
                 <span className="eyebrow">
                   {e.category} · {e.asset_code}
                 </span>
-                <Badge status={e.status} />
+                <EquipmentBadge equipment={e} />
               </div>
               <h1>{e.name}</h1>
               <p className="detail-model">{e.model}</p>
@@ -214,7 +225,7 @@ export function EquipmentDetail() {
               <strong>
                 {e.room} · {e.location}
               </strong>
-              ，在平台登记归还。需要延长使用时，请提前申请续约并等待批准。
+              ，在平台登记归还。需要延长使用时，请在原预约结束前续约。
             </div>
           </section>
           <section className="panel calendar-panel">
@@ -279,19 +290,20 @@ export function EquipmentDetail() {
                 <div className="time-slots">
                   {allSlots.map((t, i) => {
                     const state = availability[i];
-                    const label = `${t}–${ends[i] === '24:00' ? '次日 00:00' : ends[i]} · ${state.kind === 'occupied' ? '预约人：' : ''}${state.label}`;
+                    const detail =
+                      state.kind === 'occupied' && state.label !== '已占用'
+                        ? `已占用 · 预约人：${state.label}`
+                        : state.label;
+                    const label = `${t}–${ends[i] === '24:00' ? '次日 00:00' : ends[i]} · ${detail}`;
+                    const selected = state.kind === 'available' && isSlotSelected(range, day, t);
                     return (
                       <button
                         title={label}
                         aria-label={label}
                         key={t}
                         disabled={state.kind !== 'available'}
-                        aria-pressed={isSlotSelected(range, day, t)}
-                        className={
-                          state.kind === 'available' && isSlotSelected(range, day, t)
-                            ? 'selected'
-                            : state.kind
-                        }
+                        aria-pressed={selected}
+                        className={selected ? 'selected' : state.kind}
                         onClick={() => selectSlot(t)}
                       >
                         <span>{t}</span>
@@ -332,11 +344,11 @@ export function EquipmentDetail() {
         </div>
         <aside className="booking-panel panel">
           <span className="eyebrow">安排下一次实验</span>
-          <h2>{parent ? '申请续约' : '申请机时预约'}</h2>
-          <p className="booking-subtitle">支持跨天预约，提交一份申请，待管理员批准后使用。</p>
+          <h2>{parent ? '续约' : '预约设备'}</h2>
+          <p className="booking-subtitle">空闲时段提交成功后立即生效，支持跨天预约。</p>
           {parent && (
             <div className="info-box warning-box">
-              续约应紧接原结束时间。获批前仍须按原时间归还；获批后可在记录查询中衔接使用。
+              续约须紧接原预约的结束时间。续约成功后，请在“记录查询”中衔接使用。
             </div>
           )}
           {user ? (
@@ -363,9 +375,20 @@ export function EquipmentDetail() {
                       value={range.startTime}
                       onChange={(ev) => updateRange({ startTime: ev.target.value })}
                     >
-                      {allSlots.map((t) => (
-                        <option key={t}>{t}</option>
-                      ))}
+                      {allSlots.map((t) => {
+                        const occupied = findBookingConflict(
+                          e.id,
+                          bookingDateTime(range.startDay, t),
+                          bookingDateTime(range.startDay, slotEnd(t)),
+                          data.busy,
+                        );
+                        return (
+                          <option key={t} value={t} disabled={!!occupied}>
+                            {t}
+                            {occupied ? ' · 已占用' : ''}
+                          </option>
+                        );
+                      })}
                     </select>
                   </label>
                   <label className="form-field">
@@ -419,7 +442,7 @@ export function EquipmentDetail() {
                 </label>
               </div>
               <div className="booking-duration">
-                <span>本次申请时长</span>
+                <span>本次预约时长</span>
                 <strong>
                   {Number.isFinite(duration) ? Math.max(0, duration) : '—'} <small>小时</small>
                 </strong>
@@ -427,15 +450,18 @@ export function EquipmentDetail() {
               {!accessState(user) && (
                 <div className="inline-error">你的准入权限已停用，请联系管理员。</div>
               )}
-              {error && (
+              {(conflict || error) && (
                 <p className="inline-error" role="alert">
-                  {error}
+                  {conflict
+                    ? `${cnDate(conflict.starts_at)} 至 ${cnDate(conflict.ends_at)} 已被预约，请选择其他时段。`
+                    : error}
                 </p>
               )}
               <button
                 className="button full"
                 disabled={
                   busy ||
+                  !!conflict ||
                   !allSlots.length ||
                   !range.startDay ||
                   !range.startTime ||
@@ -447,7 +473,7 @@ export function EquipmentDetail() {
                 }
                 onClick={book}
               >
-                {busy ? '正在提交…' : '提交预约申请'}
+                {busy ? '正在提交…' : parent ? '确认续约' : '确认预约'}
                 <ArrowRight size={17} />
               </button>
             </>
@@ -459,11 +485,7 @@ export function EquipmentDetail() {
           )}
           <div className="booking-reminder">
             <ShieldCheck size={17} />
-            <p>
-              预约申请经批准后生效
-              <br />
-              请遵守实验室管理条例，按时归还
-            </p>
+            <p>请按预约时段使用设备，用完后及时登记归还。</p>
           </div>
         </aside>
       </div>

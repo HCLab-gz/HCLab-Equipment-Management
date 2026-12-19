@@ -2,7 +2,7 @@ import type { BusySlot } from './types';
 export const ACTIVE_STATUSES = ['pending', 'approved', 'in_use'];
 export const BOOKING_LABELS: Record<string, string> = {
   pending: '待审批',
-  approved: '已批准',
+  approved: '已预约',
   in_use: '使用中',
   returned: '已归还',
   renewed: '已续约衔接',

@@ -45,7 +45,7 @@ export function Login() {
       <p>
         {admin
           ? '使用已经超级管理员审核通过的管理员账号登录；待审核账号登录后可查看申请进度。'
-          : '登录后查看可预约时间，提交申请并跟进设备使用记录。'}
+          : '登录后可查看空闲时段、预约设备和查询使用记录。'}
       </p>
       <form className="form-stack" onSubmit={submit}>
         <label className="form-field">
@@ -321,7 +321,7 @@ export function Register() {
                 checked={accepted}
                 onChange={(e) => setAccepted(e.target.checked)}
               />
-              我已阅读并理解本版实验室管理条例，承诺按批准时段使用并按要求归还设备。
+              我已阅读并理解本版实验室管理条例，承诺按预约时段使用并按要求归还设备。
             </label>
             <div className="form-actions">
               <button onClick={() => setStep(0)}>
@@ -425,7 +425,7 @@ export function Register() {
                 ? '请在邮箱中打开验证链接后登录查看审核状态；还须超级管理员审核通过后才能使用设备功能。'
                 : approval
                   ? '满分考试已通过，正在等待超级管理员核实实验室成员身份。审核通过前不能预约或管理设备。'
-                  : '成员身份已核实，预约获批后请在批准时段内使用设备。'}
+                  : '成员身份已核实，可以预约设备了。请按预约时段使用设备。'}
             </p>
             <button
               className="button"
